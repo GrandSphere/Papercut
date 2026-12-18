@@ -121,6 +121,8 @@ object BackupJson {
             openFolioOnStartup = obj.boolOr(current.openFolioOnStartup, "openFolioOnStartup"),
             folioOpenLastViewed = obj.boolOr(current.folioOpenLastViewed, "folioOpenLastViewed"),
             folioEnabled = obj.boolOr(current.folioEnabled, "folioEnabled"),
+            formEnabled = obj.boolOr(current.formEnabled, "formEnabled"),
+            formPenMode = obj.boolOr(current.formPenMode, "formPenMode"),
             folioStoreLastPosition = obj.boolOr(current.folioStoreLastPosition, "folioStoreLastPosition"),
             allowMultipleInstances = obj.boolOr(current.allowMultipleInstances, "allowMultipleInstances"),
             penModeEnabled = obj.boolOr(current.penModeEnabled, "penModeEnabled"),
@@ -188,6 +190,8 @@ object BackupJson {
         .put("openFolioOnStartup", s.openFolioOnStartup)
         .put("folioOpenLastViewed", s.folioOpenLastViewed)
         .put("folioEnabled", s.folioEnabled)
+            .put("formEnabled", s.formEnabled)
+            .put("formPenMode", s.formPenMode)
             .put("folioStoreLastPosition", s.folioStoreLastPosition)
             .put("allowMultipleInstances", s.allowMultipleInstances)
             .put("penModeEnabled", s.penModeEnabled)

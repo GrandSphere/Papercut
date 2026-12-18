@@ -15,6 +15,10 @@ object AppFiles {
 
     fun folioDir(context: Context): File = File(stored(context), "folio").also { it.mkdirs() }
 
+    fun formDir(context: Context): File = File(stored(context), "form").also { it.mkdirs() }
+
+    fun signaturesDir(context: Context): File = File(stored(context), "signatures").also { it.mkdirs() }
+
     fun exportPdf(context: Context): File = File(temp(context), EXPORT_PDF)
 
     fun jsonShare(context: Context, name: String): File = File(temp(context), name)

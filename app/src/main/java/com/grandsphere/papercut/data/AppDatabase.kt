@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ViewerSettings::class, PdfDocument::class, Bookmark::class, FolioItem::class],
-            version = 28,
+            version = 30,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -307,6 +307,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE settings ADD COLUMN formEnabled INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        private val MIGRATION_29_30 = object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE settings ADD COLUMN formPenMode INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         private val MIGRATION_27_28 = object : Migration(27, 28) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -348,6 +360,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_25_26,
                     MIGRATION_26_27,
                     MIGRATION_27_28,
+                    MIGRATION_28_29,
+                    MIGRATION_29_30,
                 )
                 .fallbackToDestructiveMigration()
                 .build()

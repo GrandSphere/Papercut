@@ -79,6 +79,20 @@ class FolioActivity : PdfHostActivity() {
         finish()
     }
 
+    override fun onEnterForm() {
+        val file = vm.currentCopy()
+        val key = vm.sourceKey()
+        if (file == null || key.isNullOrBlank()) {
+            startActivity(FormActivity.intent(this, null, null, currentPose()))
+            return
+        }
+        if (vm.document.value != null && !vm.isPdf()) {
+            toast("Form needs a PDF")
+            return
+        }
+        startActivity(FormActivity.intent(this, key, android.net.Uri.fromFile(file).toString(), currentPose()))
+    }
+
     override fun onManageFolio() {
         manageFolio = true
     }

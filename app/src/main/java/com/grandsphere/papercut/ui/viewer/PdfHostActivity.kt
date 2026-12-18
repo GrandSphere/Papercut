@@ -31,6 +31,18 @@ import com.grandsphere.papercut.ui.settings.SettingsActivity
 import com.grandsphere.papercut.ui.theme.PapercutTheme
 import kotlinx.coroutines.launch
 
+/** Form chrome that [ViewerScreen] reads. Defaults keep Viewer and Folio unchanged. */
+class HostForm(
+    val enabled: Boolean = false,
+    val dirty: Boolean = false,
+    val tool: FormTool? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val selection: Boolean = false,
+    val textConfig: Boolean = false,
+    val highlightObjects: Boolean = false,
+)
+
 /** Folio-related inputs of [ViewerScreen] that differ between the viewer and the Folio host. */
 class HostFolio(
     val enabled: Boolean,
@@ -58,6 +70,7 @@ abstract class PdfHostActivity : AppCompatActivity() {
     private var lastAppliedRotations: IntArray = IntArray(0)
 
     protected open val isFolio: Boolean = false
+    protected open val isForm: Boolean = false
     protected open val clearViewWhenNoDocument: Boolean = true
 
     @Composable
@@ -76,6 +89,37 @@ abstract class PdfHostActivity : AppCompatActivity() {
     protected open fun onCombine() {}
     protected open fun onManageFolio() {}
     protected open fun onFolioSwipe(delta: Int) {}
+    protected open fun onEnterForm() {}
+    protected open fun onLeaveForm() {}
+    protected open fun onSaveForm() {}
+    protected open fun onManageSignatures() {}
+    protected open fun onFormTool(tool: FormTool, latch: Boolean) {}
+    protected open fun onFormUndo() {}
+    protected open fun onFormRedo() {}
+    protected open fun onFormClear() {}
+    protected open fun onClearFormTool() {}
+    protected open fun onDeleteFormSelection() {}
+    protected open fun onClearFormSelection() {}
+    protected open fun onFormConfig() {}
+    protected open fun onFormHighlight() {}
+
+    protected fun currentPose(): FormPose? {
+        val view = pdfView ?: return null
+        return FormPose(
+            page = view.currentPageIndex(),
+            scrollX = view.currentScrollXPdf(),
+            offset = view.currentOffsetOnPage(),
+            zoomMode = view.zoomMode.name,
+            zoomPercent = view.currentZoomPercent(),
+            rotations = vm.pageRotations.value.copyOf(),
+        )
+    }
+
+    @Composable
+    protected open fun formState(): HostForm {
+        val settings by vm.settings.collectAsStateWithLifecycle()
+        return HostForm(enabled = settings.formEnabled)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,6 +147,7 @@ abstract class PdfHostActivity : AppCompatActivity() {
             val startupReady by vm.startupReady.collectAsStateWithLifecycle()
             val rotations by vm.pageRotations.collectAsStateWithLifecycle()
             val folio = hostFolio(settings)
+            val form = formState()
             PapercutTheme(
                 fontScale = settings.fontScale,
                 appFontColor = settings.appFontColor,
@@ -256,6 +301,28 @@ abstract class PdfHostActivity : AppCompatActivity() {
                                 view.setSettings(settings)
                             }
                         },
+                        inForm = isForm,
+                        formEnabled = form.enabled,
+                        formDirty = form.dirty,
+                        formTool = form.tool,
+                        canUndo = form.canUndo,
+                        canRedo = form.canRedo,
+                        onEnterForm = { onEnterForm() },
+                        onLeaveForm = { onLeaveForm() },
+                        onSaveForm = { onSaveForm() },
+                        onManageSignatures = { onManageSignatures() },
+                        onFormTool = { tool, latch -> onFormTool(tool, latch) },
+                        onFormUndo = { onFormUndo() },
+                        onFormRedo = { onFormRedo() },
+                        onFormClear = { onFormClear() },
+                        onClearFormTool = { onClearFormTool() },
+                        onDeleteFormSelection = { onDeleteFormSelection() },
+                        onClearFormSelection = { onClearFormSelection() },
+                        formSelection = form.selection,
+                        formTextConfig = form.textConfig,
+                        onFormConfig = { onFormConfig() },
+                        formHighlight = form.highlightObjects,
+                        onFormHighlight = { onFormHighlight() },
                     )
                     HostOverlays()
                 }

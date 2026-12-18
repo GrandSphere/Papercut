@@ -11,6 +11,7 @@ import com.artifex.mupdf.fitz.Image
 import com.artifex.mupdf.fitz.Link
 import com.artifex.mupdf.fitz.Matrix
 import com.artifex.mupdf.fitz.Outline
+import com.artifex.mupdf.fitz.PDFDocument
 import com.artifex.mupdf.fitz.Pixmap
 import com.artifex.mupdf.fitz.Point
 import com.artifex.mupdf.fitz.Quad
@@ -33,6 +34,7 @@ class MuPdfEngine(
     private val dispatcher = executor.asCoroutineDispatcher()
 
     private var document: Document? = null
+    private var writable = false
     private var pfd: ParcelFileDescriptor? = null
     private var awaitingPassword = false
     private var openStartPage = 0
@@ -79,6 +81,22 @@ class MuPdfEngine(
             openPfdLocked(opened, magic)
         }
 
+    suspend fun openWritableFile(file: File, fontScale: Float, startPage: Int = 0) =
+        withContext(dispatcher) {
+            beginOpenLocked(fontScale, startPage)
+            writable = true
+            openedMime = DocumentMagic.PDF
+            val doc = Document.openDocument(file.absolutePath)
+            document = doc
+            if (doc.needsPassword()) {
+                awaitingPassword = true
+                error("PASSWORD")
+            }
+            awaitingPassword = false
+            finishOpenLocked(doc)
+            (doc as? PDFDocument)?.enableJournal()
+        }
+
     private fun beginOpenLocked(fontScale: Float, startPage: Int) {
         closeLocked()
         layoutEm = layoutEm(fontScale)
@@ -104,6 +122,7 @@ class MuPdfEngine(
         if (!ok) return@withContext false
         awaitingPassword = false
         finishOpenLocked(doc)
+        if (writable) (doc as? PDFDocument)?.enableJournal()
         true
     }
 
@@ -408,11 +427,53 @@ class MuPdfEngine(
         document?.destroy()
         document = null
         awaitingPassword = false
+        writable = false
         try {
             pfd?.close()
         } catch (_: Exception) {
         }
         pfd = null
+    }
+
+    suspend fun <T> editPdf(pages: IntArray, block: (PDFDocument) -> T): T = withContext(dispatcher) {
+        val pdf = document as? PDFDocument ?: error("NOT_PDF")
+        val result = block(pdf)
+        pages.forEach { contentCache.remove(it) }
+        result
+    }
+
+    suspend fun formDirty(): Boolean = withContext(dispatcher) {
+        (document as? PDFDocument)?.hasUnsavedChanges() == true
+    }
+
+    suspend fun formCanUndo(): Boolean = withContext(dispatcher) {
+        (document as? PDFDocument)?.canUndo() == true
+    }
+
+    suspend fun formCanRedo(): Boolean = withContext(dispatcher) {
+        (document as? PDFDocument)?.canRedo() == true
+    }
+
+    suspend fun formUndo(): Boolean = withContext(dispatcher) {
+        val pdf = document as? PDFDocument ?: return@withContext false
+        if (!pdf.canUndo()) return@withContext false
+        pdf.undo()
+        contentCache.clear()
+        true
+    }
+
+    suspend fun formRedo(): Boolean = withContext(dispatcher) {
+        val pdf = document as? PDFDocument ?: return@withContext false
+        if (!pdf.canRedo()) return@withContext false
+        pdf.redo()
+        contentCache.clear()
+        true
+    }
+
+    suspend fun saveWritable(file: File) = withContext(dispatcher) {
+        val pdf = document as? PDFDocument ?: return@withContext
+        if (!pdf.hasUnsavedChanges()) return@withContext
+        pdf.saveIncremental(file)
     }
 
     private fun pixmapToPixels(pixmap: Pixmap, w: Int, h: Int): IntArray {

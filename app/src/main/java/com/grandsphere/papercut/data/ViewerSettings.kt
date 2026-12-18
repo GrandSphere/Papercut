@@ -45,6 +45,8 @@ data class ViewerSettings(
     val lastScrollXPdf: Float = 0f,
     val lastScrollYPdf: Float = 0f,
     val folioEnabled: Boolean = false,
+    val formEnabled: Boolean = false,
+    val formPenMode: Boolean = false,
     val openFolioOnStartup: Boolean = false,
     val folioOpenLastViewed: Boolean = false,
     val folioStoreLastPosition: Boolean = false,

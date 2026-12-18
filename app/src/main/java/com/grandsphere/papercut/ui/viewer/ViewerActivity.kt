@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.grandsphere.papercut.PapercutApp
 import com.grandsphere.papercut.R
 import com.grandsphere.papercut.data.BackupJson
+import com.grandsphere.papercut.data.FormCopy
 import com.grandsphere.papercut.data.ViewerSettings
 import com.grandsphere.papercut.pdf.DocumentMagic
 import kotlinx.coroutines.launch
@@ -72,6 +73,28 @@ open class ViewerActivity : PdfHostActivity() {
 
     override fun onEnterFolio() {
         startActivity(Intent(this, FolioActivity::class.java))
+    }
+
+    override fun onEnterForm() {
+        if (vm.document.value != null && !vm.isPdf()) {
+            toast("Form needs a PDF")
+            return
+        }
+        val doc = vm.document.value
+        val key = vm.sourceKey() ?: doc?.uri?.toString()
+        val bytes = doc?.uri
+        if (key.isNullOrBlank() || bytes == null) {
+            startActivity(FormActivity.intent(this, key, bytes?.toString(), currentPose()))
+            return
+        }
+        lifecycleScope.launch {
+            val file = runCatching { FormCopy.ensure(this@ViewerActivity, key, bytes) }.getOrNull()
+            if (file == null) {
+                toast("Could not edit")
+                return@launch
+            }
+            startActivity(FormActivity.intent(this@ViewerActivity, key, Uri.fromFile(file).toString(), currentPose()))
+        }
     }
 
     override fun onAddToFolio() {

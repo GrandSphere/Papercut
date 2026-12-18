@@ -110,6 +110,8 @@ abstract class DocumentViewModel(application: Application) : AndroidViewModel(ap
 
     protected val _sourceUri = MutableStateFlow<String?>(null)
 
+    fun sourceKey(): String? = _sourceUri.value
+
     private val _passwordNeeded = MutableStateFlow(false)
     val passwordNeeded: StateFlow<Boolean> = _passwordNeeded.asStateFlow()
 
@@ -141,6 +143,10 @@ abstract class DocumentViewModel(application: Application) : AndroidViewModel(ap
 
     protected suspend fun emitError(code: String) {
         _errors.emit(code)
+    }
+
+    protected suspend fun emitToast(message: String) {
+        _toasts.emit(message)
     }
 
     protected fun resetSearchState() {
@@ -403,6 +409,13 @@ abstract class DocumentViewModel(application: Application) : AndroidViewModel(ap
         disconnectJump()
     }
 
+    protected fun replaceRotations(values: IntArray, count: Int) {
+        val next = IntArray(count)
+        val n = minOf(count, values.size)
+        for (i in 0 until n) next[i] = PageRotation.norm(values[i])
+        _pageRotations.value = next
+    }
+
     private fun ensureRotations(count: Int) {
         val cur = _pageRotations.value
         if (cur.size == count) return
@@ -496,7 +509,7 @@ abstract class DocumentViewModel(application: Application) : AndroidViewModel(ap
         }
     }
 
-    fun exportPartial(pages: List<Int>, keepRotation: Boolean = true) {
+    open fun exportPartial(pages: List<Int>, keepRotation: Boolean = true) {
         val source = exportSource() ?: return
         viewModelScope.launch {
             _busy.value = "Building PDF"
@@ -519,7 +532,7 @@ abstract class DocumentViewModel(application: Application) : AndroidViewModel(ap
         }
     }
 
-    fun exportFull(keepRotation: Boolean) {
+    open fun exportFull(keepRotation: Boolean) {
         val count = _document.value?.pages?.size ?: return
         if (count <= 0) return
         if (!keepRotation || _pageRotations.value.all { it == 0 }) {

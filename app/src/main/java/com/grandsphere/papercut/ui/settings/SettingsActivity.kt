@@ -313,6 +313,23 @@ fun SettingsScreen(
             }
 
             CollapsibleSection(
+                "Form",
+                hint = "Fill PDF forms, and add text, drawings, and signatures",
+            ) {
+                SettingsSwitchRow(
+                    label = "Enable Form",
+                    checked = current.formEnabled,
+                    onChecked = { on -> draft = current.copy(formEnabled = on) },
+                )
+                SettingsSwitchRow(
+                    label = "Pen mode",
+                    checked = current.formPenMode,
+                    enabled = current.formEnabled,
+                    onChecked = { on -> draft = current.copy(formPenMode = on) },
+                )
+            }
+
+            CollapsibleSection(
                 "Appearance",
                 hint = "Document colours, UI font, action accent, font size, and page padding",
             ) {

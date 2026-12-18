@@ -147,6 +147,13 @@
         </activity>
 
         <activity
+            android:name=".ui.viewer.FormActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:exported="false"
+            android:theme="@style/Theme.Papercut.Viewer"
+            android:windowSoftInputMode="adjustNothing" />
+
+        <activity
             android:name=".ui.viewer.FolioActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:exported="false"

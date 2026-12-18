@@ -60,6 +60,40 @@ class PdfStripView @JvmOverloads constructor(
 
     var callbacks: Callbacks? = null
     var folioPaging: Boolean = false
+    var formMode: Boolean = false
+    var formTool: FormTool? = null
+    var formPointer: FormPointer? = null
+    var formSelectionPage: Int = -1
+    var formSelectionActive: Boolean = false
+    var formSelectionResizable: Boolean = false
+    val formSelection = RectF()
+    var formStrokeColor: Int = 0xFF222222.toInt()
+    var formStrokeWidth: Float = 2f
+    var formHalos: List<FormHalo> = emptyList()
+    var formPenOnly: Boolean = false
+    var formTextSelection: Boolean = false
+    var formTapHeight: Float = 32f
+    var formPageListener: ((Int) -> Unit)? = null
+    private var zoomHeld = false
+    private var formGhost: Bitmap? = null
+    private var formGhostPdf: RectF? = null
+    private var formGhostPage: Int = -1
+    private var formGhostResize = false
+    private var formGhostDx = 0f
+    private var formGhostDy = 0f
+    private val formCover = Paint().apply { style = Paint.Style.FILL }
+    private var formDownX = 0f
+    private var formDownY = 0f
+    private var formTracking = false
+    private var formMoved = false
+    private var formResizing = false
+    private val formInk = ArrayList<PointF>()
+    private var formBox: RectF? = null
+    private val formPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     var pageSelectMode: Boolean = false
         private set
     private var selectedPages: Collection<Int> = emptySet()
@@ -318,7 +352,7 @@ class PdfStripView @JvmOverloads constructor(
         searchIndex = 0
         callbacks?.onSelectionText(null)
         tapZoomSnapshot = null
-        userZoomed = false
+        if (!zoomHeld) userZoomed = false
         fitWidthLockHeld = false
         pages = newPages
         lastReportedPage = -1
@@ -427,7 +461,7 @@ class PdfStripView @JvmOverloads constructor(
         pageBorderEnabled = settings.pageBorderEnabled
         pageBorderColor = settings.pageBorderColor
         allowFollowLinks = settings.allowFollowLinks
-        allowTextSelection = settings.allowTextSelection
+        allowTextSelection = settings.allowTextSelection || formTextSelection
         penModeEnabled = settings.penModeEnabled
         penIgnoresScrollLock = settings.penIgnoresScrollLock
         penTapAction = settings.penTapAction()
@@ -482,7 +516,7 @@ class PdfStripView @JvmOverloads constructor(
                 clampScroll()
             }
         }
-        if (!allowTextSelection && selection != null) {
+        if (!allowTextSelection && !formTextSelection && selection != null) {
             clearSelection()
         }
         ensureFitWidthLock()
@@ -826,6 +860,14 @@ class PdfStripView @JvmOverloads constructor(
 
     fun currentPageIndex(): Int = currentVisiblePage()
 
+    fun holdZoom(mode: ZoomMode, percent: Float) {
+        if (zoomHeld) return
+        zoomHeld = true
+        zoomMode = mode
+        customPercent = percent
+        userZoomed = true
+    }
+
     fun currentZoomPercent(): Float {
         val dpi = resources.displayMetrics.densityDpi.toFloat()
         val oneHundred = dpi / 72f
@@ -981,6 +1023,7 @@ class PdfStripView @JvmOverloads constructor(
             lastReportedPage = index
             lastReportedCount = count
             callbacks?.onVisiblePage(index, count)
+            formPageListener?.invoke(index)
         }
     }
 
@@ -1058,6 +1101,7 @@ class PdfStripView @JvmOverloads constructor(
             drawSearchOnPage(canvas, i)
             drawSelectionOnPage(canvas, i)
         }
+        drawFormOverlay(canvas)
         drawHandles(canvas)
         if (!scrubbing) {
             requestPagesAround(active, targetWidthPx())
@@ -1171,6 +1215,16 @@ class PdfStripView @JvmOverloads constructor(
 
     private data class QuadIndex(val sp: Int, val si: Int, val ep: Int, val ei: Int)
 
+    fun pageRectToView(page: Int, left: Float, top: Float, right: Float, bottom: Float): RectF? {
+        if (page !in pages.indices) return null
+        return RectF(
+            pageToViewX(page, left),
+            pageToViewY(page, top),
+            pageToViewX(page, right),
+            pageToViewY(page, bottom),
+        )
+    }
+
     private fun pageToViewX(page: Int, x: Float): Float =
         ((x - pages[page].x0) - scrollXPdf) * scale
 
@@ -1204,6 +1258,11 @@ class PdfStripView @JvmOverloads constructor(
                 parent.requestDisallowInterceptTouchEvent(true)
             }
             gestureDetector.onTouchEvent(event)
+            return true
+        }
+        if (formMode && event.pointerCount >= 2) {
+            cancelFormGesture()
+        } else if (formMode && handleFormTouch(event)) {
             return true
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN && event.pointerCount == 1 && pendingZoom && doubleTapMenu) {
@@ -1297,6 +1356,9 @@ class PdfStripView @JvmOverloads constructor(
         gestureDetector.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             if (event.actionMasked == MotionEvent.ACTION_CANCEL) cancelPendingZoom()
+            if (event.actionMasked == MotionEvent.ACTION_UP && formMode && selection != null) {
+                formPointer?.onSelectionSettled()
+            }
             endTwoFingerZoom()
             selecting = false
             draggingHandle = null
@@ -1356,7 +1418,8 @@ class PdfStripView @JvmOverloads constructor(
     }
 
     private fun handleTwoFingerZoom(event: MotionEvent): Boolean {
-        if (pageSelectMode || lockZoom || pages.isEmpty()) return false
+        if (pageSelectMode || pages.isEmpty()) return false
+        if (lockZoom && formTool == null) return false
         val count = event.pointerCount
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_POINTER_DOWN && count >= 2) {
@@ -1565,6 +1628,17 @@ class PdfStripView @JvmOverloads constructor(
 
         override fun onLongPress(e: MotionEvent) {
             if (pageSelectMode || pages.isEmpty()) return
+            if (formMode && formTool == null) {
+                val page = pageAt(e.y)
+                if (page != null && formPointer?.onLongPress(
+                        page,
+                        viewToPageX(page, e.x),
+                        viewToPageY(page, e.y),
+                    ) == true
+                ) {
+                    return
+                }
+            }
             if (penModeEnabled && isStylus(e)) {
                 performMappedAction(penScreenHoldAction, e.x, e.y) {
                     startFingerSelection(e.x, e.y)
@@ -1661,6 +1735,7 @@ class PdfStripView @JvmOverloads constructor(
         val sel = selection
         if (sel == null) {
             callbacks?.onSelectionText(null)
+            formPointer?.onTextSelection(false)
             return
         }
         val forward = sel.startPage < sel.endPage ||
@@ -1681,6 +1756,7 @@ class PdfStripView @JvmOverloads constructor(
         }
         val text = builder.toString()
         callbacks?.onSelectionText(text.ifBlank { null })
+        formPointer?.onTextSelection(true)
     }
 
     fun clearSelection() {
@@ -1688,7 +1764,345 @@ class PdfStripView @JvmOverloads constructor(
         selecting = false
         draggingHandle = null
         callbacks?.onSelectionText(null)
+        formPointer?.onTextSelection(false)
         invalidate()
+    }
+
+    fun selectionIndexRanges(): List<Triple<Int, Int, Int>> {
+        val sel = selection ?: return emptyList()
+        val start = min(sel.startPage, sel.endPage)
+        val end = max(sel.startPage, sel.endPage)
+        val out = ArrayList<Triple<Int, Int, Int>>()
+        for (page in start..end) {
+            val range = selectedIndices(page, sel) ?: continue
+            out += Triple(page, range.first, range.last)
+        }
+        return out
+    }
+
+    fun discardPage(index: Int) {
+        dropCached(index)
+        textCache.remove(index)
+        inFlight.remove(index)
+        if (index in pages.indices) {
+            inFlight.add(index)
+            callbacks?.requestPage(index, targetWidthPx(), urgent = true)
+        }
+        invalidate()
+    }
+
+    fun discardAllPages() {
+        recycleBitmaps()
+        textCache.clear()
+        inFlight.clear()
+        invalidate()
+    }
+
+    private fun cancelFormGesture() {
+        formTracking = false
+        formMoved = false
+        formResizing = false
+        formInk.clear()
+        formBox = null
+        clearGhost()
+        invalidate()
+    }
+
+    private fun handleFormTouch(event: MotionEvent): Boolean {
+        if (!formMode || pages.isEmpty()) return false
+        val tool = formTool
+        if ((tool == FormTool.Draw || tool == FormTool.Resize) && formPenOnly && !isStylus(event)) {
+            if (!formTracking) return false
+        }
+        if (tool == FormTool.Draw || tool == FormTool.TextBox || tool == FormTool.Sign ||
+            tool == FormTool.Label || tool == FormTool.Comment || tool == FormTool.Image ||
+            tool == FormTool.Move || tool == FormTool.Resize || tool == FormTool.Select
+        ) {
+            return trackFormTool(event, tool)
+        }
+        if (tool == null && formSelectionActive) return trackFormSelection(event)
+        return false
+    }
+
+    private fun trackFormTool(event: MotionEvent, tool: FormTool): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                formTracking = true
+                formMoved = false
+                formDownX = event.x
+                formDownY = event.y
+                formInk.clear()
+                formInk += PointF(event.x, event.y)
+                formBox = RectF(event.x, event.y, event.x, event.y)
+                formGhostDx = 0f
+                formGhostDy = 0f
+                formGhostResize = tool == FormTool.Resize
+                clearGhost()
+                if (tool == FormTool.Move || tool == FormTool.Resize) {
+                    val page = pageAt(event.y)
+                    if (page != null) {
+                        val hit = formPointer?.targetAt(
+                            page,
+                            viewToPageX(page, event.x),
+                            viewToPageY(page, event.y),
+                        )
+                        if (hit != null) captureGhost(page, hit)
+                    }
+                }
+                parent.requestDisallowInterceptTouchEvent(true)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!formTracking) return false
+                val dx = event.x - formDownX
+                val dy = event.y - formDownY
+                if (dx * dx + dy * dy > touchSlopPx * touchSlopPx) formMoved = true
+                formGhostDx = event.x - formDownX
+                formGhostDy = event.y - formDownY
+                if (tool == FormTool.Draw) appendInk(event)
+                if (tool == FormTool.TextBox) {
+                    formBox = RectF(
+                        min(formDownX, event.x),
+                        min(formDownY, event.y),
+                        max(formDownX, event.x),
+                        max(formDownY, event.y),
+                    )
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!formTracking) return false
+                val page = pageAt(formDownY)
+                if (page != null) finishFormTool(tool, page, event.x, event.y)
+                cancelFormGesture()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cancelFormGesture()
+                return true
+            }
+        }
+        return formTracking
+    }
+
+    private fun appendInk(event: MotionEvent) {
+        val history = event.historySize
+        for (i in 0 until history) {
+            formInk += PointF(event.getHistoricalX(i), event.getHistoricalY(i))
+        }
+        formInk += PointF(event.x, event.y)
+    }
+
+    private fun finishFormTool(tool: FormTool, page: Int, upX: Float, upY: Float) {
+        when (tool) {
+            FormTool.Draw -> {
+                if (formInk.size < 2) return
+                val xy = FloatArray(formInk.size * 2)
+                formInk.forEachIndexed { i, p ->
+                    xy[i * 2] = viewToPageX(page, p.x)
+                    xy[i * 2 + 1] = viewToPageY(page, p.y)
+                }
+                formPointer?.onStroke(page, xy)
+            }
+            FormTool.TextBox -> {
+                val box = formBox ?: return
+                var left = viewToPageX(page, box.left)
+                var top = viewToPageY(page, box.top)
+                var right = viewToPageX(page, box.right)
+                var bottom = viewToPageY(page, box.bottom)
+                if (abs(right - left) < 24f) {
+                    left = min(left, right)
+                    right = left + 180f
+                }
+                if (abs(bottom - top) < 24f) {
+                    top = min(top, bottom)
+                    bottom = top + formTapHeight
+                }
+                formPointer?.onBox(page, left, top, right, bottom)
+            }
+            FormTool.Sign, FormTool.Label, FormTool.Comment, FormTool.Image -> {
+                val at = pageAt(upY) ?: page
+                formPointer?.onTap(at, viewToPageX(at, upX), viewToPageY(at, upY))
+            }
+            FormTool.Select -> {
+                if (!formMoved) {
+                    formPointer?.onPick(page, viewToPageX(page, formDownX), viewToPageY(page, formDownY))
+                }
+            }
+            FormTool.Move -> {
+                if (!formMoved) {
+                    formPointer?.onPick(page, viewToPageX(page, formDownX), viewToPageY(page, formDownY))
+                    return
+                }
+                formPointer?.onDrag(
+                    page,
+                    viewToPageX(page, formDownX),
+                    viewToPageY(page, formDownY),
+                    (upX - formDownX) / scale,
+                    (upY - formDownY) / scale,
+                )
+            }
+            FormTool.Resize -> {
+                if (!formMoved) {
+                    formPointer?.onPick(page, viewToPageX(page, formDownX), viewToPageY(page, formDownY))
+                    return
+                }
+                formPointer?.onResizeDrag(
+                    page,
+                    viewToPageX(page, formDownX),
+                    viewToPageY(page, formDownY),
+                    (upX - formDownX) / scale,
+                    (upY - formDownY) / scale,
+                )
+            }
+            FormTool.Highlight -> Unit
+        }
+    }
+
+    private fun trackFormSelection(event: MotionEvent): Boolean {
+        val screen = selectionScreen() ?: return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val handle = formSelectionResizable && near(event.x, event.y, screen.right, screen.bottom)
+                val inside = screen.contains(event.x, event.y)
+                if (!handle && !inside) return false
+                formTracking = true
+                formMoved = false
+                formResizing = handle
+                formDownX = event.x
+                formDownY = event.y
+                parent.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!formTracking) return false
+                val dx = event.x - formDownX
+                val dy = event.y - formDownY
+                if (dx * dx + dy * dy > touchSlopPx * touchSlopPx) formMoved = true
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!formTracking) return false
+                val page = formSelectionPage
+                if (formMoved && page in pages.indices) {
+                    if (formResizing) {
+                        val grown = RectF(formSelection)
+                        grown.right += (event.x - formDownX) / scale
+                        grown.bottom += (event.y - formDownY) / scale
+                        formPointer?.onResize(grown.left, grown.top, grown.right, grown.bottom)
+                    } else {
+                        formPointer?.onMove((event.x - formDownX) / scale, (event.y - formDownY) / scale)
+                    }
+                } else if (!formMoved) {
+                    formPointer?.onTap(page, viewToPageX(page, event.x), viewToPageY(page, event.y))
+                }
+                cancelFormGesture()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cancelFormGesture()
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun selectionScreen(): RectF? {
+        val page = formSelectionPage
+        if (!formSelectionActive || page !in pages.indices) return null
+        return RectF(
+            pageToViewX(page, formSelection.left),
+            pageToViewY(page, formSelection.top),
+            pageToViewX(page, formSelection.right),
+            pageToViewY(page, formSelection.bottom),
+        )
+    }
+
+    private fun near(x: Float, y: Float, px: Float, py: Float): Boolean {
+        val slop = 24f * resources.displayMetrics.density
+        return abs(x - px) <= slop && abs(y - py) <= slop
+    }
+
+    private fun captureGhost(page: Int, pdf: RectF) {
+        val cached = bitmaps[page] ?: return
+        val info = pages.getOrNull(page) ?: return
+        val bmp = cached.bitmap
+        if (bmp.isRecycled || info.width <= 0f || info.height <= 0f) return
+        val sx = bmp.width / info.width
+        val sy = bmp.height / info.height
+        val left = ((min(pdf.left, pdf.right) - info.x0) * sx).toInt().coerceIn(0, bmp.width - 1)
+        val top = ((min(pdf.top, pdf.bottom) - info.y0) * sy).toInt().coerceIn(0, bmp.height - 1)
+        val right = ((max(pdf.left, pdf.right) - info.x0) * sx).toInt().coerceIn(left + 1, bmp.width)
+        val bottom = ((max(pdf.top, pdf.bottom) - info.y0) * sy).toInt().coerceIn(top + 1, bmp.height)
+        formGhost = Bitmap.createBitmap(bmp, left, top, right - left, bottom - top)
+        formGhostPdf = RectF(pdf)
+        formGhostPage = page
+    }
+
+    private fun clearGhost() {
+        formGhost?.recycle()
+        formGhost = null
+        formGhostPdf = null
+        formGhostPage = -1
+    }
+
+    private fun drawFormOverlay(canvas: Canvas) {
+        if (formHalos.isNotEmpty()) {
+            formPaint.color = highlightColor
+            formPaint.strokeWidth = 2f * resources.displayMetrics.density
+            formHalos.forEach { halo ->
+                if (halo.page !in pages.indices) return@forEach
+                canvas.drawRect(
+                    pageToViewX(halo.page, halo.left),
+                    pageToViewY(halo.page, halo.top),
+                    pageToViewX(halo.page, halo.right),
+                    pageToViewY(halo.page, halo.bottom),
+                    formPaint,
+                )
+            }
+        }
+        val ghost = formGhost
+        val ghostPdf = formGhostPdf
+        if (ghost != null && ghostPdf != null && formGhostPage in pages.indices && !ghost.isRecycled) {
+            val left = pageToViewX(formGhostPage, ghostPdf.left)
+            val top = pageToViewY(formGhostPage, ghostPdf.top)
+            val right = pageToViewX(formGhostPage, ghostPdf.right)
+            val bottom = pageToViewY(formGhostPage, ghostPdf.bottom)
+            formCover.color = bgColor
+            canvas.drawRect(left, top, right, bottom, formCover)
+            val dst = if (formGhostResize) {
+                RectF(left, top, right + formGhostDx, bottom + formGhostDy)
+            } else {
+                RectF(left + formGhostDx, top + formGhostDy, right + formGhostDx, bottom + formGhostDy)
+            }
+            if (dst.width() > 2f && dst.height() > 2f) canvas.drawBitmap(ghost, null, dst, null)
+        }
+        val screen = selectionScreen()
+        if (screen != null) {
+            formPaint.color = 0xFF5F6368.toInt()
+            formPaint.strokeWidth = 2f * resources.displayMetrics.density
+            canvas.drawRect(screen, formPaint)
+            if (formSelectionResizable) {
+                canvas.drawCircle(screen.right, screen.bottom, 8f * resources.displayMetrics.density, formPaint)
+            }
+        }
+        if (formInk.size > 1 && formTool == FormTool.Draw) {
+            formPaint.color = formStrokeColor
+            formPaint.strokeWidth = formStrokeWidth * scale
+            val path = Path()
+            formInk.forEachIndexed { i, p ->
+                if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+            }
+            canvas.drawPath(path, formPaint)
+        }
+        val box = formBox
+        if (box != null && formTool == FormTool.TextBox && formMoved) {
+            formPaint.color = 0xFF5F6368.toInt()
+            formPaint.strokeWidth = 2f * resources.displayMetrics.density
+            canvas.drawRect(box, formPaint)
+        }
     }
 
     private fun recycleBitmaps() {
@@ -1836,12 +2250,24 @@ class PdfStripView @JvmOverloads constructor(
 
     private fun textSelectionAllowed(stylus: Boolean): Boolean {
         if (stylus && penModeEnabled) {
-            return penScreenHoldAction == PenButtonAction.DEFAULT_INTERACTION && allowTextSelection
+            return penScreenHoldAction == PenButtonAction.DEFAULT_INTERACTION &&
+                (allowTextSelection || formTextSelection)
         }
-        return allowTextSelection
+        return allowTextSelection || formTextSelection
     }
 
     private fun fingerSingleTap(x: Float, y: Float): Boolean {
+        if (formMode && formTool == null) {
+            val page = pageAt(y)
+            if (page != null && formPointer?.onTap(
+                    page,
+                    viewToPageX(page, x),
+                    viewToPageY(page, y),
+                ) == true
+            ) {
+                return true
+            }
+        }
         if (allowFollowLinks && followLinkAt(x, y)) return true
         if (!singleTapMenu || selecting || draggingHandle != null || pinching) return false
         callbacks?.onDoubleTap()
@@ -1862,7 +2288,7 @@ class PdfStripView @JvmOverloads constructor(
     }
 
     private fun startFingerSelection(x: Float, y: Float) {
-        if (!allowTextSelection || pages.isEmpty()) return
+        if ((!allowTextSelection && !formTextSelection) || pages.isEmpty()) return
         selecting = true
         startWordAt(x, y)
     }

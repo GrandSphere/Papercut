@@ -180,6 +180,28 @@ fun ViewerScreen(
     onReorderBookmarks: (List<Long>) -> Unit,
     onJumpBookmark: (Bookmark) -> Unit,
     pdfFactory: (android.content.Context) -> PdfStripView,
+    inForm: Boolean = false,
+    formEnabled: Boolean = false,
+    formDirty: Boolean = false,
+    formTool: FormTool? = null,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onEnterForm: () -> Unit = {},
+    onLeaveForm: () -> Unit = {},
+    onSaveForm: () -> Unit = {},
+    onManageSignatures: () -> Unit = {},
+    onFormTool: (FormTool, Boolean) -> Unit = { _, _ -> },
+    onFormUndo: () -> Unit = {},
+    onFormRedo: () -> Unit = {},
+    onFormClear: () -> Unit = {},
+    onClearFormTool: () -> Unit = {},
+    onDeleteFormSelection: () -> Unit = {},
+    onClearFormSelection: () -> Unit = {},
+    formSelection: Boolean = false,
+    formTextConfig: Boolean = false,
+    onFormConfig: () -> Unit = {},
+    formHighlight: Boolean = false,
+    onFormHighlight: () -> Unit = {},
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -191,6 +213,7 @@ fun ViewerScreen(
     var pageCount by remember { mutableIntStateOf(0) }
     var chromeOpen by remember { mutableStateOf(false) }
     var shareOpen by remember { mutableStateOf(false) }
+    var toolsOpen by remember { mutableStateOf(false) }
     var keepRotation by remember { mutableStateOf(true) }
     var showPageScrubber by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
@@ -200,7 +223,6 @@ fun ViewerScreen(
     var bookmarksOpen by remember { mutableStateOf(false) }
     var folioJumpOpen by remember { mutableStateOf(false) }
     var rearrangeOpen by remember { mutableStateOf(false) }
-    var forwarding by remember { mutableStateOf(false) }
     val suppressMenuUntil = remember { mutableLongStateOf(0L) }
     var pdfStrip by remember { mutableStateOf<PdfStripView?>(null) }
     val findFocus = remember { FocusRequester() }
@@ -331,7 +353,7 @@ fun ViewerScreen(
                         )
                     }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    if (folioEnabled) {
+                    if (folioEnabled || formEnabled) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -340,26 +362,41 @@ fun ViewerScreen(
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
                             val on = MaterialTheme.colorScheme.onBackground
+                            val inViewer = !inFolio && !inForm
                             Text(
                                 "Viewer",
-                                color = on.copy(alpha = if (!inFolio) 1f else 0.4f),
+                                color = on.copy(alpha = if (inViewer) 1f else 0.4f),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Normal,
-                                modifier = Modifier.clickable(enabled = inFolio) {
+                                modifier = Modifier.clickable(enabled = !inViewer) {
                                     scope.launch { drawerState.close() }
-                                    onLeaveFolio()
+                                    if (inForm) onLeaveForm() else onLeaveFolio()
                                 },
                             )
-                            Text(
-                                "Folio",
-                                color = on.copy(alpha = if (inFolio) 1f else 0.4f),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Normal,
-                                modifier = Modifier.clickable(enabled = !inFolio) {
-                                    scope.launch { drawerState.close() }
-                                    onEnterFolio()
-                                },
-                            )
+                            if (folioEnabled) {
+                                Text(
+                                    "Folio",
+                                    color = on.copy(alpha = if (inFolio) 1f else 0.4f),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    modifier = Modifier.clickable(enabled = !inFolio) {
+                                        scope.launch { drawerState.close() }
+                                        onEnterFolio()
+                                    },
+                                )
+                            }
+                            if (formEnabled) {
+                                Text(
+                                    "Form",
+                                    color = on.copy(alpha = if (inForm) 1f else 0.4f),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    modifier = Modifier.clickable(enabled = !inForm) {
+                                        scope.launch { drawerState.close() }
+                                        onEnterForm()
+                                    },
+                                )
+                            }
                         }
                     }
                     DrawerItem(if (inFolio) "Add" else "Open") {
@@ -406,6 +443,16 @@ fun ViewerScreen(
                             tocOpen = true
                         }
                     }
+                    if (inForm) {
+                        DrawerItem("Signatures") {
+                            scope.launch { drawerState.close() }
+                            onManageSignatures()
+                        }
+                        DrawerItem("Highlight objects") {
+                            scope.launch { drawerState.close() }
+                            onFormHighlight()
+                        }
+                    }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     DrawerItem("About") {
                         scope.launch { drawerState.close() }
@@ -450,7 +497,7 @@ fun ViewerScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-            if (chromeOpen || forwarding) {
+            if (chromeOpen) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -458,9 +505,7 @@ fun ViewerScreen(
                             awaitEachGesture {
                                 val view = pdfStrip ?: return@awaitEachGesture
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                chromeOpen = false
                                 suppressMenuUntil.longValue = Long.MAX_VALUE
-                                forwarding = true
                                 down.consume()
                                 val downTime = android.os.SystemClock.uptimeMillis()
                                 dispatchToView(view, MotionEvent.ACTION_DOWN, down.position, downTime)
@@ -478,7 +523,7 @@ fun ViewerScreen(
                                 } finally {
                                     suppressMenuUntil.longValue = SystemClock.uptimeMillis() +
                                         ViewConfiguration.getDoubleTapTimeout()
-                                    forwarding = false
+                                    chromeOpen = false
                                 }
                             }
                         },
@@ -554,6 +599,27 @@ fun ViewerScreen(
                         hint = "Copy",
                         onHint = ::hint,
                         onClick = onCopy,
+                    )
+                }
+            } else if (formSelection && inForm) {
+                ModeTopBar(
+                    title = "Selected",
+                    onBack = onClearFormSelection,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                ) {
+                    if (formTextConfig) {
+                        ChromeIcon(
+                            "tune",
+                            hint = "Font",
+                            onHint = ::hint,
+                            onClick = onFormConfig,
+                        )
+                    }
+                    ChromeIcon(
+                        "delete",
+                        hint = "Delete",
+                        onHint = ::hint,
+                        onClick = onDeleteFormSelection,
                     )
                 }
             } else if (findOpen) {
@@ -634,20 +700,35 @@ fun ViewerScreen(
                                 },
                             )
                         }
-                        if (inFolio) {
-                            ChromeIcon(
-                                "save",
-                                hint = "Save",
-                                enabled = hasDocument,
-                                onHint = ::hint,
-                                onClick = onSaveFolio,
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                            )
+                        if (inFolio || inForm) {
+                            Row(Modifier.align(Alignment.CenterEnd)) {
+                                if (inForm) {
+                                    ChromeIcon(
+                                        "save",
+                                        hint = "Save",
+                                        enabled = hasDocument && formDirty,
+                                        onHint = ::hint,
+                                        onClick = onSaveForm,
+                                    )
+                                }
+                                if (inFolio) {
+                                    ChromeIcon(
+                                        "save",
+                                        hint = "Save",
+                                        enabled = hasDocument,
+                                        onHint = ::hint,
+                                        onClick = onSaveFolio,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-            if (chromeOpen && findOpen.not() && selection.isNullOrEmpty() && !pageSelectMode) {
+            if ((chromeOpen && findOpen.not() && selection.isNullOrEmpty() && !pageSelectMode) ||
+                (inForm && !findOpen && !pageSelectMode && !selection.isNullOrEmpty()) ||
+                (inForm && formTool != null && !findOpen && !pageSelectMode)
+            ) {
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -675,7 +756,11 @@ fun ViewerScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Row(horizontalArrangement = Arrangement.Center) {
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.align(Alignment.Center),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
                         ChromeIcon(
                             "swap_horiz",
                             hint = "Lock side scrolling",
@@ -717,6 +802,21 @@ fun ViewerScreen(
                                 enabled = hasDocument,
                                 onHint = ::hint,
                                 onClick = onQuickJump,
+                            )
+                        }
+                        }
+                        if (inForm) {
+                            val armed = formTool != null
+                            ChromeIcon(
+                                if (armed) "close" else "build",
+                                hint = if (armed) "Close" else "Tools",
+                                enabled = hasDocument,
+                                onHint = ::hint,
+                                onClick = {
+                                    if (armed) onClearFormTool() else toolsOpen = true
+                                },
+                                mark = if (armed) androidx.compose.ui.graphics.Color(settings.highlightColor) else null,
+                                modifier = Modifier.align(Alignment.CenterEnd),
                             )
                         }
                     }
@@ -1081,6 +1181,62 @@ fun ViewerScreen(
         )
     }
 
+    if (toolsOpen && inForm) {
+        val oneShot = setOf(FormTool.Label, FormTool.Comment, FormTool.Image, FormTool.TextBox, FormTool.Sign)
+        PapercutAlertDialog(
+            onDismissRequest = { toolsOpen = false },
+            text = {
+                Column {
+                    listOf(
+                        FormTool.Sign to "Sign",
+                        FormTool.Draw to "Free draw",
+                        FormTool.Label to "Label",
+                        FormTool.Comment to "Comment",
+                        FormTool.Image to "Add image",
+                        FormTool.Highlight to "Highlight",
+                        FormTool.TextBox to "Add text box",
+                    ).forEach { (tool, label) ->
+                        ToolRow(
+                            label,
+                            onClick = {
+                                toolsOpen = false
+                                onFormTool(tool, tool !in oneShot)
+                            },
+                            onLongClick = {
+                                toolsOpen = false
+                                onFormTool(tool, true)
+                            },
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    ToolRow("Move", onClick = {
+                        toolsOpen = false
+                        onFormTool(FormTool.Move, true)
+                    })
+                    ToolRow("Select", onClick = {
+                        toolsOpen = false
+                        onFormTool(FormTool.Select, true)
+                    })
+                    ToolRow("Resize", onClick = {
+                        toolsOpen = false
+                        onFormTool(FormTool.Resize, true)
+                    })
+                    ToolRow("Clear", onClick = {
+                        toolsOpen = false
+                        onFormClear()
+                    })
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    ToolRow("Undo", enabled = canUndo, onClick = onFormUndo, onLongClick = onFormUndo)
+                    ToolRow("Redo", enabled = canRedo, onClick = onFormRedo, onLongClick = onFormRedo)
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { toolsOpen = false }) { Text("Cancel") }
+            },
+        )
+    }
+
     if (shareOpen) {
         PapercutAlertDialog(
             onDismissRequest = { shareOpen = false },
@@ -1221,6 +1377,28 @@ private fun DrawerItem(label: String, enabled: Boolean = true, onClick: () -> Un
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun ToolRow(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    Text(
+        label,
+        color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(vertical = 10.dp),
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun ChromeIcon(
     icon: String,
     hint: String,
@@ -1231,9 +1409,10 @@ private fun ChromeIcon(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     longHint: String? = null,
+    mark: androidx.compose.ui.graphics.Color? = null,
     modifier: Modifier = Modifier,
 ) {
-    val tint = MaterialTheme.colorScheme.onBackground.copy(
+    val tint = mark ?: MaterialTheme.colorScheme.onBackground.copy(
         alpha = when {
             !enabled -> 0.35f
             selected -> 1f

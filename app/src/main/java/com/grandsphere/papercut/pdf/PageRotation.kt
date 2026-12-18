@@ -27,6 +27,18 @@ object PageRotation {
         }
     }
 
+    fun unmapPoint(x: Float, y: Float, orig: PageInfo, degrees: Int): Pair<Float, Float> {
+        val relX = x - orig.x0
+        val relY = y - orig.y0
+        val (nx, ny) = when (norm(degrees)) {
+            90 -> relY to orig.height - relX
+            180 -> orig.width - relX to orig.height - relY
+            270 -> orig.width - relY to relX
+            else -> relX to relY
+        }
+        return orig.x0 + nx to orig.y0 + ny
+    }
+
     fun mapPoint(x: Float, y: Float, orig: PageInfo, degrees: Int): Pair<Float, Float> {
         val relX = x - orig.x0
         val relY = y - orig.y0

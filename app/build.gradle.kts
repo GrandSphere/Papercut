@@ -21,8 +21,8 @@ android {
         applicationId = "com.grandsphere.papercut"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "0.128"
+        versionCode = 29
+        versionName = "0.129"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
